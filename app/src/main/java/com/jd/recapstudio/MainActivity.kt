@@ -2,6 +2,7 @@ package com.jd.recapstudio
 
 import android.app.DownloadManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -30,26 +31,17 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 
-// Original JD Studio Color Palette (Midnight Indigo + Electric Cyan + Royal Violet)
+// Original JD Studio Theme (Midnight Indigo + Electric Cyan + Royal Violet)
 private val StudioBg = Color(0xFF0A0F1E)
 private val StudioSurface = Color(0xFF131B31)
 private val StudioBorder = Color(0xFF233052)
@@ -105,12 +97,6 @@ class MainActivity : ComponentActivity() {
 fun JDStudioScreen() {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    val scope = rememberCoroutineScope()
-    val prefs = remember { context.getSharedPreferences("jd_studio_prefs", Context.MODE_PRIVATE) }
-
-    // App State
-    var openAiKey by remember { mutableStateOf(prefs.getString("openai_key", "").orEmpty()) }
-    var showSettings by remember { mutableStateOf(false) }
 
     var linkInput by remember { mutableStateOf("") }
     var videoUri by remember { mutableStateOf<Uri?>(null) }
@@ -121,8 +107,7 @@ fun JDStudioScreen() {
 
     var rawSourceText by remember { mutableStateOf("") }
     var cues by remember { mutableStateOf<List<ScriptCue>>(emptyList()) }
-    var isGeneratingAi by remember { mutableStateOf(false) }
-    var statusMessage by remember { mutableStateOf("Ready • ဗီဒီယိုထည့်ပြီး စတင်လိုက်ပါ") }
+    var statusMessage by remember { mutableStateOf("Ready • API Key မလိုပါ — ဗီဒီယိုထည့်ပြီး စတင်ပါ") }
 
     // TTS Engine
     var ttsReady by remember { mutableStateOf(false) }
@@ -157,7 +142,7 @@ fun JDStudioScreen() {
     ) { uri ->
         if (uri != null) {
             videoUri = uri
-            statusMessage = "✓ Video Loaded — အခု .srt သွင်းပြီး AI Script ထုတ်နိုင်ပါပြီ"
+            statusMessage = "✓ Video Loaded — အဆင့် 02 မှာ .srt သွင်းပါ"
         }
     }
 
@@ -208,23 +193,20 @@ fun JDStudioScreen() {
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
                     Text("JD Movie Recap Studio", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text("v0.4.0 • AI Script • Multi-Lang • TTS", fontSize = 11.sp, color = ElectricCyan)
+                    Text("v0.5.0 • Free AI Workflow • No API Key", fontSize = 11.sp, color = ElectricCyan)
                 }
             }
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(StudioSurface)
-                    .border(1.dp, StudioBorder, CircleShape)
-                    .clickable { showSettings = true },
-                contentAlignment = Alignment.Center
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MintSuccess.copy(alpha = 0.16f))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
-                Text("⚙", fontSize = 18.sp, color = Color.White)
+                Text("FREE", color = MintSuccess, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
 
-        // Status pill
+        // Status Bar
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -236,7 +218,7 @@ fun JDStudioScreen() {
             Text(statusMessage, color = Color(0xFFCDE6FF), fontSize = 12.sp)
         }
 
-        // STEP 1: Media Source (Link Download + Local Upload + Player)
+        // STEP 01: Media Source
         StudioCard(step = "01", title = "Media Source") {
             if (videoUri != null) {
                 AndroidView(
@@ -281,9 +263,8 @@ fun JDStudioScreen() {
             }
         }
 
-        // STEP 2: Auto ChatGPT AI Script & Multi-Language
-        StudioCard(step = "02", title = "AI Script & Language") {
-            // Mode & Language Selectors
+        // STEP 02: Zero-API-Key Free AI Script Workflow
+        StudioCard(step = "02", title = "AI Script (Free • No API Key)") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -323,14 +304,25 @@ fun JDStudioScreen() {
                 }
                 OutlinedButton(
                     onClick = {
-                        val prompt = buildAiPrompt(rawSourceText.ifBlank { cues.joinToString("\n") { it.text } }, selectedLang.label, mode)
-                        clipboard.setText(AnnotatedString(prompt))
-                        Toast.makeText(context, "Prompt Copy ကူးပြီးပါပြီ!", Toast.LENGTH_SHORT).show()
+                        val pasted = clipboard.getText()?.text.orEmpty()
+                        if (pasted.isBlank()) {
+                            Toast.makeText(context, "Clipboard ထဲမှာ စာမရှိသေးပါ", Toast.LENGTH_SHORT).show()
+                        } else {
+                            rawSourceText = pasted
+                            val parsed = parseSrt(pasted)
+                            cues = if (parsed.isNotEmpty()) parsed else pasted.lines()
+                                .map { it.trim() }.filter { it.isNotEmpty() }
+                                .mapIndexed { idx, line ->
+                                    ScriptCue(idx + 1, idx * 3000L, (idx + 1) * 3000L, "00:${String.format("%02d", (idx * 3) % 60)}", line)
+                                }
+                            statusMessage = "✓ AI Script ${cues.size} ကြောင်း ထည့်ပြီးပါပြီ"
+                            Toast.makeText(context, "${cues.size} ကြောင်း သွင်းပြီးပါပြီ", Toast.LENGTH_SHORT).show()
+                        }
                     },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Copy Prompt", color = Color.White, fontSize = 13.sp)
+                    Text("Paste Script", color = MintSuccess, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -339,60 +331,66 @@ fun JDStudioScreen() {
             OutlinedTextField(
                 value = rawSourceText,
                 onValueChange = { rawSourceText = it },
-                placeholder = { Text("Subtitle (သို့) ဇာတ်လမ်းအကျဉ်း ရေးထည့်ပါ...", color = SoftText, fontSize = 13.sp) },
-                modifier = Modifier.fillMaxWidth().height(110.dp),
+                placeholder = { Text("Subtitle (သို့) ဇာတ်လမ်းအကျဉ်း ထည့်ပါ...", color = SoftText, fontSize = 13.sp) },
+                modifier = Modifier.fillMaxWidth().height(105.dp),
                 shape = RoundedCornerShape(12.dp)
             )
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Auto ChatGPT AI Button
-            Button(
-                onClick = {
-                    if (openAiKey.isBlank()) {
-                        showSettings = true
-                        Toast.makeText(context, "အရင်ဆုံး OpenAI API Key ထည့်ပေးပါ", Toast.LENGTH_SHORT).show()
-                        return@Button
-                    }
-                    if (rawSourceText.isBlank()) {
-                        Toast.makeText(context, ".srt သွင်းပါ (သို့) စာသားအရင်ထည့်ပါ", Toast.LENGTH_SHORT).show()
-                        return@Button
-                    }
-                    isGeneratingAi = true
-                    statusMessage = "⏳ ChatGPT AI က ${selectedLang.label} Script ရေးနေပါသည်..."
-                    scope.launch {
-                        val result = callChatGptApi(
-                            apiKey = openAiKey.trim(),
-                            sourceText = rawSourceText,
-                            targetLang = selectedLang.label,
-                            mode = mode
-                        )
-                        isGeneratingAi = false
-                        result.onSuccess { output ->
-                            val parsed = parseSrt(output)
-                            cues = if (parsed.isNotEmpty()) parsed else output.lines()
-                                .map { it.trim() }.filter { it.isNotEmpty() }
-                                .mapIndexed { idx, line -> ScriptCue(idx + 1, idx * 3000L, (idx + 1) * 3000L, "00:${String.format("%02d", (idx * 3) % 60)}", line) }
-                            statusMessage = "✓ ChatGPT AI မှ Script ${cues.size} ကြောင်း ရေးပေးပြီးပါပြီ"
-                        }.onFailure { err ->
-                            statusMessage = "✕ AI Error: ${err.message}"
+            // One-Tap Free AI Buttons (Auto-Copy Prompt + Open Site)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        val source = rawSourceText.ifBlank { cues.joinToString("\n") { it.text } }
+                        if (source.isBlank()) {
+                            Toast.makeText(context, ".srt သွင်းပါ (သို့) စာသားအရင်ထည့်ပါ", Toast.LENGTH_SHORT).show()
+                            return@Button
                         }
-                    }
-                },
-                enabled = !isGeneratingAi,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = RoyalViolet, contentColor = Color.White)
-            ) {
-                Text(
-                    if (isGeneratingAi) "Generating Script..." else "✨ Auto Generate with ChatGPT AI",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
-                )
+                        val prompt = buildAiPrompt(source, selectedLang.label, mode)
+                        clipboard.setText(AnnotatedString(prompt))
+                        statusMessage = "✓ Prompt Copy ကူးပြီးပါပြီ — ChatGPT ထဲ Paste ချပြီး ပြန်ကူးထည့်ပါ"
+                        Toast.makeText(context, "Prompt copied! Paste in ChatGPT.", Toast.LENGTH_SHORT).show()
+                        openUrl(context, "https://chatgpt.com/")
+                    },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = RoyalViolet, contentColor = Color.White)
+                ) {
+                    Text("Open ChatGPT", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
+
+                Button(
+                    onClick = {
+                        val source = rawSourceText.ifBlank { cues.joinToString("\n") { it.text } }
+                        if (source.isBlank()) {
+                            Toast.makeText(context, ".srt သွင်းပါ (သို့) စာသားအရင်ထည့်ပါ", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        val prompt = buildAiPrompt(source, selectedLang.label, mode)
+                        clipboard.setText(AnnotatedString(prompt))
+                        statusMessage = "✓ Prompt Copy ကူးပြီးပါပြီ — Gemini ထဲ Paste ချပြီး ပြန်ကူးထည့်ပါ"
+                        Toast.makeText(context, "Prompt copied! Paste in Gemini.", Toast.LENGTH_SHORT).show()
+                        openUrl(context, "https://gemini.google.com/")
+                    },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = Color(0xFF05101F))
+                ) {
+                    Text("Open Gemini", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
             }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                "အသုံးပြုနည်း: Open ChatGPT/Gemini နှိပ် → Paste ချ → ရလာတဲ့အဖြေကို Copy → ဒီမှာ Paste Script နှိပ်ပါ။",
+                fontSize = 11.sp,
+                color = SoftText,
+                lineHeight = 16.sp
+            )
         }
 
-        // STEP 3: Voice (TTS) & Export
+        // STEP 03: Voice (TTS) & Export
         StudioCard(step = "03", title = "Voice (TTS) & Export (${cues.size} lines)") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -430,7 +428,7 @@ fun JDStudioScreen() {
                             cue.copy(audioPath = outFile.absolutePath)
                         }
                         cues = updated
-                        statusMessage = "✓ အသံဖိုင် (.wav) ${updated.size} ခု ထုတ်နေပါပြီ (App Audio Folder)"
+                        statusMessage = "✓ အသံဖိုင် (.wav) ${updated.size} ခု ထုတ်နေပါပြီ"
                     },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp)
@@ -445,11 +443,7 @@ fun JDStudioScreen() {
                             return@OutlinedButton
                         }
                         val srtOut = exportSrtFile(context, cues)
-                        statusMessage = if (srtOut != null) {
-                            "✓ Export ပြီး: $srtOut"
-                        } else {
-                            "✕ .srt သိမ်းရာတွင် error တက်ပါသည်"
-                        }
+                        statusMessage = if (srtOut != null) "✓ Export ပြီး: $srtOut" else "✕ .srt သိမ်းရာတွင် error တက်ပါသည်"
                     },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp)
@@ -468,6 +462,10 @@ fun JDStudioScreen() {
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color(0xFF0E1526))
                             .border(1.dp, StudioBorder, RoundedCornerShape(12.dp))
+                            .clickable {
+                                exoPlayer.seekTo(cue.startMs)
+                                exoPlayer.play()
+                            }
                             .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -504,47 +502,6 @@ fun JDStudioScreen() {
         }
 
         Spacer(modifier = Modifier.height(16.dp))
-    }
-
-    // Settings Dialog for OpenAI API Key
-    if (showSettings) {
-        var tempKey by remember { mutableStateOf(openAiKey) }
-        Dialog(onDismissRequest = { showSettings = false }) {
-            Surface(shape = RoundedCornerShape(20.dp), color = StudioSurface, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Settings — ChatGPT AI Key", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text(
-                        "OpenAI API key ကို ဖုန်းထဲမှာပဲ လုံခြုံစွာ သိမ်းပေးထားပါမည်။ Key မရှိရင် Copy Prompt နဲ့ အခမဲ့ သုံးနိုင်ပါသည်။",
-                        fontSize = 12.sp,
-                        color = SoftText
-                    )
-                    OutlinedTextField(
-                        value = tempKey,
-                        onValueChange = { tempKey = it },
-                        placeholder = { Text("sk-...", color = SoftText) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { showSettings = false }, modifier = Modifier.weight(1f)) {
-                            Text("Cancel", color = Color.White)
-                        }
-                        Button(
-                            onClick = {
-                                openAiKey = tempKey.trim()
-                                prefs.edit().putString("openai_key", openAiKey).apply()
-                                showSettings = false
-                                Toast.makeText(context, "API Key သိမ်းပြီးပါပြီ", Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Save")
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -596,6 +553,15 @@ fun ModeChip(label: String, selected: Boolean, modifier: Modifier = Modifier, on
     }
 }
 
+private fun openUrl(context: Context, url: String) {
+    try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        Toast.makeText(context, "Browser ဖွင့်မရပါ", Toast.LENGTH_SHORT).show()
+    }
+}
+
 private fun startVideoDownload(context: Context, url: String) {
     val fileName = "jd_video_${System.currentTimeMillis()}.mp4"
     val request = DownloadManager.Request(Uri.parse(url))
@@ -619,54 +585,6 @@ private fun buildAiPrompt(sourceText: String, targetLang: String, mode: String):
 
         $sourceText
     """.trimIndent()
-}
-
-private suspend fun callChatGptApi(
-    apiKey: String,
-    sourceText: String,
-    targetLang: String,
-    mode: String
-): Result<String> = withContext(Dispatchers.IO) {
-    try {
-        val url = URL("https://api.openai.com/v1/chat/completions")
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Authorization", "Bearer $apiKey")
-            doOutput = true
-            connectTimeout = 20000
-            readTimeout = 45000
-        }
-
-        val body = JSONObject().apply {
-            put("model", "gpt-4o-mini")
-            put("temperature", 0.7)
-            put("messages", JSONArray().apply {
-                put(JSONObject().put("role", "system").put("content", "You are a professional movie recap writer and subtitle translator."))
-                put(JSONObject().put("role", "user").put("content", buildAiPrompt(sourceText, targetLang, mode)))
-            })
-        }
-
-        conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val respText = stream.bufferedReader().use { it.readText() }
-
-        if (code !in 200..299) {
-            return@withContext Result.failure(Exception("HTTP $code: ${respText.take(140)}"))
-        }
-
-        val content = JSONObject(respText)
-            .getJSONArray("choices")
-            .getJSONObject(0)
-            .getJSONObject("message")
-            .getString("content")
-            .trim()
-        Result.success(content)
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
 }
 
 private fun exportSrtFile(context: Context, cues: List<ScriptCue>): String? {
